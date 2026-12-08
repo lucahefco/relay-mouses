@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
-BUILD=ROOT/'build_review'
+BUILD=ROOT/'build_relay_descriptors'
 PLATFORM=Path(os.environ['LOCALAPPDATA'])/'Arduino15/packages/teensy/hardware/avr/1.62.0'
 FQBN='teensy:avr:teensy41:usb=genericmouse16,speed=600,opt=o2std,keys=en-us'
 
@@ -34,4 +34,3 @@ if __name__=='__main__':
                for name in ('TeensyHidProxy.ino.hex','TeensyHidProxy.ino.elf')}
     (BUILD/'provenance.json').write_text(json.dumps({'fqbn':FQBN,'platform':'1.62.0',
         'arduino_cli':cli,'source_sha256':sources,'core_sha256':core,'artifacts':artifacts},indent=2)+'\n')
-

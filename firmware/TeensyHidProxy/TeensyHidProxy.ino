@@ -367,7 +367,7 @@ void serviceLaptopStatus(std::uint32_t now_ms) {
   const auto firing = vision_lmb_engine.snapshot();
   const int length = snprintf(
       laptop_status_message, sizeof(laptop_status_message),
-      "V105,%u,%u,%u,%u,%.2f,%.2f,%u,%.2f,%lu,%lu,%u,%u,%u,%u,%.1f,%u,%u,%u,%lu,%.4f,%lu,%lu,%lu,RELAY1,%u,%lu,0.1.4,%u,%lu,%lu,%u,%lu,%u\n",
+      "V105,%u,%u,%u,%u,%.2f,%.2f,%u,%.2f,%lu,%lu,%u,%u,%u,%u,%.1f,%u,%u,%u,%lu,%.4f,%lu,%lu,%lu,RELAY1,%u,%lu,0.1.7,%u,%lu,%lu,%u,%lu,%u\n",
       static_cast<unsigned>(latest_profile_command_sequence),
       static_cast<unsigned>(profile_state.index()),
       static_cast<unsigned>(profile_state.enabled()),
@@ -486,4 +486,3 @@ void loop() {
   }
   serviceDiagnostics(display_now_ms);
 }
-

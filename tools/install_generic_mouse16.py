@@ -2,7 +2,7 @@
 """Install or remove the V9.3 Generic Mouse 16-bit Teensyduino overlay.
 
 The overlay is intentionally pinned to Teensyduino 1.62.0. It keeps PJRC's
-real Teensy VID/PID family and serial/version behavior; it never copies another
+real Teensy VID/PID family and version behavior; it never copies another
 manufacturer's identifiers. Original core files are backed up before editing.
 """
 
@@ -18,6 +18,22 @@ from pathlib import Path
 SUPPORTED_VERSION = "1.62.0"
 BACKUP_SUFFIX = ".generic_mouse16.original"
 MARKER = "V9.3 GENERIC_MOUSE16"
+
+# Runtime branding only: retain the complete factory MAC0 word, without hashing,
+# randomization, persistent writes or impersonating another manufacturer's device.
+SERIAL_INIT = """#if defined(USB_GENERIC_MOUSE16)
+\t// Relay serial: stable per board and across rebuilds; bootloader is unchanged.
+\tconst char prefix[] = "RELAY-";
+\tconst char hex[] = "0123456789ABCDEF";
+\tconst uint32_t identity = HW_OCOTP_MAC0;
+\tfor (uint32_t n = 0; n < 6; ++n)
+\t\tusb_string_serial_number_default.wString[n] = prefix[n];
+\tfor (uint32_t n = 0; n < 8; ++n)
+\t\tusb_string_serial_number_default.wString[6 + n] = hex[(identity >> (28 - 4 * n)) & 15];
+\tusb_string_serial_number_default.bLength = 30;
+\treturn;
+#endif
+"""
 
 BOARDS_ANCHOR = """teensy41.menu.usb.hid.fake_serial=teensy_gateway
 """
@@ -37,29 +53,21 @@ HEADER_INSERT = """#elif defined(USB_GENERIC_MOUSE16)
   // PID 0x0482 is PJRC's existing Teensyduino HID product family on Teensy.
   #define VENDOR_ID             0x16C0
   #define PRODUCT_ID            0x0482
+  #define BCD_DEVICE            0x0017  // Relay 0.1.7: BCD MMmp (major/minor/patch)
   #define MANUFACTURER_NAME     {'R','e','l','a','y',' ','M','o','u','s','e','s'}
   #define MANUFACTURER_NAME_LEN 12
   #define PRODUCT_NAME          {'R','e','l','a','y',' ','M','o','u','s','e'}
   #define PRODUCT_NAME_LEN      11
   #define EP0_SIZE              64
-  #define NUM_ENDPOINTS         3
+  #define NUM_ENDPOINTS         2
   #define NUM_USB_BUFFERS       18
-  #define NUM_INTERFACE         2
+  #define NUM_INTERFACE         1
   #define MOUSE_INTERFACE       0
   #define MOUSE_ENDPOINT        2
   #define MOUSE_SIZE            8
   #define MOUSE_INTERVAL        1
-  // USBHost_t36 includes APIs whose harmless default debug sink is Serial.
-  // Teensy SEREMU supplies that sink without adding a keyboard or joystick.
-  #define SEREMU_INTERFACE      1
-  #define SEREMU_TX_ENDPOINT    3
-  #define SEREMU_TX_SIZE        64
-  #define SEREMU_TX_INTERVAL    1
-  #define SEREMU_RX_ENDPOINT    3
-  #define SEREMU_RX_SIZE        32
-  #define SEREMU_RX_INTERVAL    2
+  // Runtime exposes only the mouse. UART Serial1 remains independent.
   #define ENDPOINT2_CONFIG      ENDPOINT_RECEIVE_UNUSED + ENDPOINT_TRANSMIT_INTERRUPT
-  #define ENDPOINT3_CONFIG      ENDPOINT_RECEIVE_INTERRUPT + ENDPOINT_TRANSMIT_INTERRUPT
 
 #elif defined(USB_HID)
 """
@@ -150,12 +158,48 @@ def find_platform_root(explicit: str | None) -> Path:
     return matches[0]
 
 
+CONFIG_ANCHOR = """        0,                                      // iConfiguration
+        0xC0,                                   // bmAttributes
+        50,                                     // bMaxPower
+"""
+INTERFACE_ANCHOR = """        0x00,                                   // bInterfaceProtocol (0x02 = Mouse)
+        0,                                      // iInterface
+"""
+
+def string_definition(symbol: str, text: str) -> str:
+    chars = ','.join(repr(c) for c in text)
+    return f"PROGMEM const struct usb_string_descriptor_struct {symbol} = {{{2 + 2 * len(text)}, 3, {{{chars}}}}};\n"
+
+RELAY_LABELS = "#if defined(USB_GENERIC_MOUSE16)\n" + string_definition('relay_configuration_name', 'Relay Mouse Configuration') + string_definition('relay_interface_name', 'Relay Mouse Input') + "#endif\n"
+
 def target_files(root: Path) -> list[tuple[Path, str, str]]:
     return [
         (root / "boards.txt", BOARDS_ANCHOR, BOARDS_INSERT),
         (root / "cores/teensy4/usb_desc.h", HEADER_ANCHOR, HEADER_INSERT),
         (root / "cores/teensy4/usb_desc.c", DESC_START_ANCHOR, DESC_START_INSERT),
         (root / "cores/teensy4/usb_desc.c", DESC_END_ANCHOR, DESC_END_INSERT),
+        (root / "cores/teensy4/usb_desc.c", CONFIG_ANCHOR,
+         "#if defined(USB_GENERIC_MOUSE16)\n        4, // iConfiguration: Relay Mouse Configuration\n        0x80, // USB bus powered, no remote wakeup\n        50, // existing 100 mA budget; peak consumption remains unmeasured\n#else\n" + CONFIG_ANCHOR + "#endif\n"),
+        (root / "cores/teensy4/usb_desc.c", INTERFACE_ANCHOR,
+         INTERFACE_ANCHOR.replace("        0,                                      // iInterface\n", "#if defined(USB_GENERIC_MOUSE16)\n        5, // iInterface: Relay Mouse Input\n#else\n        0,                                      // iInterface\n#endif\n")),
+        (root / "cores/teensy4/usb_desc.c", "//   Descriptors List\n", "//   Descriptors List\n" + RELAY_LABELS),
+        (root / "cores/teensy4/usb_desc.c", "        {0x0303, 0x0409, (const uint8_t *)&usb_string_serial_number, 0},\n",
+         "        {0x0303, 0x0409, (const uint8_t *)&usb_string_serial_number, 0},\n#if defined(USB_GENERIC_MOUSE16)\n        {0x0304, 0x0409, (const uint8_t *)&relay_configuration_name, 0},\n        {0x0305, 0x0409, (const uint8_t *)&relay_interface_name, 0},\n#endif\n"),
+        (root / "cores/teensy4/usb_desc.c",
+         "        {0,0,0,0,0,0,0,0,0,0}\n};",
+         "#if defined(USB_GENERIC_MOUSE16)\n        {0,0,0,0,0,0,0,0,0,0,0,0,0,0}\n#else\n        {0,0,0,0,0,0,0,0,0,0}\n#endif\n};"),
+        (root / "cores/teensy4/usb_desc.c", "void usb_init_serialnumber(void)\n{\n",
+         "void usb_init_serialnumber(void)\n{\n" + SERIAL_INIT),
+        (root / "cores/teensy4/usb_serial.h",
+         "#if (defined(CDC_STATUS_INTERFACE) && defined(CDC_DATA_INTERFACE)) || defined(USB_DISABLED)",
+         "#if (defined(CDC_STATUS_INTERFACE) && defined(CDC_DATA_INTERFACE)) || defined(USB_DISABLED) || defined(USB_GENERIC_MOUSE16)"),
+        (root / "cores/teensy4/usb_serial.h", "#if !defined(USB_DISABLED)",
+         "// V9.3 GENERIC_MOUSE16: use the existing no-op Serial class, no USB interface.\n#if !defined(USB_DISABLED) && !defined(USB_GENERIC_MOUSE16)"),
+        (root / "cores/teensy4/usb_inst.cpp", "#ifdef USB_DISABLED\nusb_serial_class Serial;",
+         "// V9.3 GENERIC_MOUSE16: instantiate only the no-op compatibility sink.\n#if defined(USB_DISABLED) || defined(USB_GENERIC_MOUSE16)\nusb_serial_class Serial;"),
+        (root / "cores/teensy4/yield.cpp",
+         "\tif (check_flags & YIELD_CHECK_USB_SERIAL) {\n\t\tif (Serial.available()) serialEvent();\n\t}",
+         "// V9.3 GENERIC_MOUSE16: no USB serial event exists in mouse-only mode.\n#if !defined(USB_GENERIC_MOUSE16)\n\tif (check_flags & YIELD_CHECK_USB_SERIAL) {\n\t\tif (Serial.available()) serialEvent();\n\t}\n#endif"),
     ]
 
 
@@ -169,32 +213,28 @@ def install(root: Path) -> None:
             raise RuntimeError(f"Required Teensyduino file is missing: {path}")
 
     contents = {path: path.read_text(encoding="utf-8") for path in paths}
-    if all(MARKER in text for text in contents.values()):
-        header = root / "cores" / "teensy4" / "usb_desc.h"
-        text = header.read_text(encoding="utf-8")
-        start = text.index("#elif defined(USB_GENERIC_MOUSE16)")
-        end = text.index(HEADER_ANCHOR, start) + len(HEADER_ANCHOR)
-        updated = text[:start] + HEADER_INSERT + text[end:]
-        if updated != text:
-            header.write_text(updated, encoding="utf-8", newline="")
-        print("Generic Mouse 16-bit overlay installed; Relay branding synchronized.")
-        return
-    if any(MARKER in text for text in contents.values()):
-        raise RuntimeError("Partial overlay detected. Remove/recover it before installing.")
-
     # Validate every replacement before writing any file.
     updated = dict(contents)
     for path, anchor, replacement in target_files(root):
-        if updated[path].count(anchor) != 1:
-            raise RuntimeError(f"Expected one compatible anchor in {path}")
-        updated[path] = updated[path].replace(anchor, replacement, 1)
+        expected = 2 if anchor in (CONFIG_ANCHOR, INTERFACE_ANCHOR) else 1
+        if updated[path].count(replacement) == expected:
+            continue
+        if path.name == 'usb_desc.h' and '#elif defined(USB_GENERIC_MOUSE16)' in updated[path]:
+            start=updated[path].index('#elif defined(USB_GENERIC_MOUSE16)')
+            end=updated[path].index(HEADER_ANCHOR,start)+len(HEADER_ANCHOR)
+            updated[path]=updated[path][:start]+HEADER_INSERT+updated[path][end:]
+            continue
+        if updated[path].count(anchor) != expected:
+            raise RuntimeError(f"Expected {expected} compatible anchor(s) in {path}")
+        updated[path] = updated[path].replace(anchor, replacement, expected)
 
     for path in paths:
         backup = path.with_name(path.name + BACKUP_SUFFIX)
         if not backup.exists():
             shutil.copy2(path, backup)
     for path, text in updated.items():
-        path.write_text(text, encoding="utf-8", newline="")
+        if text != contents[path]:
+            path.write_text(text, encoding="utf-8", newline="")
     print(f"Installed Generic Mouse 16-bit overlay in {root}")
     print("Restart Arduino IDE, then select Tools > USB Type > Generic Mouse 16-bit.")
 
@@ -243,4 +283,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
