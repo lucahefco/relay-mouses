@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(relay_uart LANGUAGES CXX)
+enable_testing()
+set(SRC ../../firmware/TeensyHidProxy/src)
+add_executable(relay_uart uart_tests.cpp ${SRC}/teensy/uart_receiver.cpp ${SRC}/proxy/visual_assist_receiver.cpp)
+target_include_directories(relay_uart PRIVATE ${SRC})
+target_compile_features(relay_uart PRIVATE cxx_std_17)
+add_test(NAME relay_uart COMMAND relay_uart)

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(relay_physical_transport LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_executable(relay_physical_tests test.cpp)
+enable_testing()
+add_test(NAME relay_physical_tests COMMAND relay_physical_tests)

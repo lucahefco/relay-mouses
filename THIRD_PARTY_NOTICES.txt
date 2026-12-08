@@ -1,0 +1,11 @@
+Relay Mouses original code is MIT-licensed.
+
+The Generic Mouse 16-bit overlay contains fragments based on PJRC Teensyduino USB descriptor/core code. Preserve licenses/PJRC-Teensy-core-notice.txt for those portions. Upstream: https://github.com/PaulStoffregen/cores
+
+PJRC Teensy core, EEPROM and any optional display dependencies are obtained separately through the Teensy platform and retain their upstream licenses. No vendor core binaries or board design files are bundled.
+
+Python dependencies PySide6 and pyserial are installed separately and retain their own licenses; they are not relicensed or vendored here.
+PySide6: https://doc.qt.io/qtforpython-6/licenses.html
+pyserial: https://github.com/pyserial/pyserial
+
+Original project MIT licensing does not claim ownership of vendor materials or assign USB identifiers.

@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.20)
+project(recoil_time LANGUAGES CXX)
+enable_testing()
+set(P ../../firmware/TeensyHidProxy/src/proxy)
+add_executable(recoil_time time_tests.cpp ${P}/auto_recoil_engine.cpp ${P}/chunk_distributor.cpp ${P}/horizontal_fluidity.cpp ${P}/random_stream.cpp ${P}/profile_database.cpp)
+target_include_directories(recoil_time PRIVATE ${P})
+target_compile_features(recoil_time PRIVATE cxx_std_17)
+add_test(NAME recoil_time COMMAND recoil_time)
+
+# Optional comparison against the preserved pre-refactor source; not shipped.
+set(BASELINE "../../../Vision Revamped 1.7.0 Developer Full Package/firmware/TeensyHidProxy/src/proxy")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${BASELINE}/auto_recoil_engine.cpp")
+  add_executable(recoil_baseline time_tests.cpp "${BASELINE}/auto_recoil_engine.cpp" ${P}/chunk_distributor.cpp ${P}/horizontal_fluidity.cpp ${P}/random_stream.cpp ${P}/profile_database.cpp)
+  target_include_directories(recoil_baseline PRIVATE "${BASELINE}" ${P})
+  target_compile_features(recoil_baseline PRIVATE cxx_std_17)
+endif()
