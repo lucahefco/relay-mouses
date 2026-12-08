@@ -87,6 +87,9 @@ std::uint32_t latest_uart_sequence = 0;
 std::uint32_t last_uart_packet_at_ms = 0;
 std::uint32_t observed_uart_fault_events = 0;
 std::uint16_t latest_profile_command_sequence = 0;
+std::uint8_t latest_profile_command_result = 0; // 0 none, 1 accepted, 2 rejected
+std::uint32_t latest_session_start_sequence = 0;
+std::size_t catalog_cursor = proxy::kMaximumProfiles + 1U;
 bool laptop_status_dirty = true;
 std::uint32_t next_laptop_heartbeat_ms = 0;
 bool reported_magnet_active = false;
@@ -121,9 +124,10 @@ void serviceLaptopUart(std::uint32_t now_ms) {
 
   teensy_proxy::ProfileCommand command;
   while (uart_receiver.getProfileCommand(&command)) {
+    latest_profile_command_result = 2;
     if (command.command_type == 2U) {
       profile_state.toggleEnabled();
-      latest_profile_command_sequence = command.sequence;
+      latest_profile_command_result = 1;
       physical_override.reset();
       publishDisplayState();
     } else if (command.version == 1U || command.command_type == 1U) {
@@ -137,7 +141,7 @@ void serviceLaptopUart(std::uint32_t now_ms) {
           command.quick_order);
       if (accepted && command.version == 1U &&
           teensy_proxy::saveStoredProfiles(0U, 0U)) {
-        latest_profile_command_sequence = command.sequence;
+        latest_profile_command_result = 1;
         profile_state.selectProfile(command.profile_index);
         movement_engine.reset();
         // Cancel a mode-changing press without making the most recently
@@ -146,23 +150,33 @@ void serviceLaptopUart(std::uint32_t now_ms) {
         physical_override.reset();
         publishDisplayState();
       } else if (accepted && command.version == 2U) {
-        latest_profile_command_sequence = command.sequence;
+        latest_profile_command_result = 1;
       }
     } else if (command.command_type == 3U) {
+      const bool valid = proxy::profileOccupied(command.profile_index);
       if (profile_state.selectProfile(command.profile_index)) {
         movement_engine.reset();
         vision_lmb_engine.invalidate();
         physical_override.reset();
         publishDisplayState();
       }
-      latest_profile_command_sequence = command.sequence;
+      latest_profile_command_result = valid ? 1 : 2;
+    } else if (command.command_type == 7U) {
+      catalog_cursor = 0;
+      latest_profile_command_result = 1;
+    } else if (command.command_type == 8U) {
+      if (profile_state.changeProfile(1)) {
+        movement_engine.reset(); physical_override.reset();
+        publishDisplayState();
+      }
+      latest_profile_command_result = 1;
     } else if (command.command_type == 4U) {
       // Heartbeats acknowledge link state but never touch EEPROM.
-      latest_profile_command_sequence = command.sequence;
+      latest_profile_command_result = 1;
     } else if (command.command_type == 5U &&
                teensy_proxy::saveStoredProfiles(command.library_hash,
                                                  command.library_revision)) {
-      latest_profile_command_sequence = command.sequence;
+      latest_profile_command_result = 1;
       if (command.activate) profile_state.selectProfile(command.profile_index);
       movement_engine.reset();
       vision_lmb_engine.invalidate();
@@ -177,9 +191,11 @@ void serviceLaptopUart(std::uint32_t now_ms) {
           movement_engine.applyDeveloperTuning(candidate) &&
           teensy_proxy::saveStoredEngineTuning(
               candidate, command.engine_tuning_revision)) {
-        latest_profile_command_sequence = command.sequence;
+        latest_profile_command_result = 1;
       }
     }
+    // Report explicit rejection as well as successful/idempotent selection.
+    latest_profile_command_sequence = command.sequence;
     laptop_status_dirty = true;
   }
 
@@ -218,11 +234,15 @@ void acceptPhysical(const relay::PhysicalInput& packet, std::uint32_t now) {
   if (physical_session.expire(now)) releasePhysical();
   if (!physical_session.accept(packet, now)) return;
   if (packet.kind == relay::InputKind::SessionStart || packet.kind == relay::InputKind::Release) {
+    if (packet.kind == relay::InputKind::SessionStart)
+      latest_session_start_sequence = packet.sequence;
+    laptop_status_dirty = true;
     releasePhysical(); return;
   }
   if (output_fault_latched) {
     if (packet.buttons != 0) return; // Require release before accepting a new hold.
     output_fault_latched = false;
+    laptop_status_dirty = true;
   }
   latest_physical_buttons=packet.buttons;
   last_host_input_at_ms=now;
@@ -241,6 +261,7 @@ void handleReceiverConnection() {
     return;
   }
   receiver_connected = connected_now;
+  laptop_status_dirty = true;
 
   if (!receiver_connected) {
     latest_physical_buttons = 0;
@@ -306,13 +327,38 @@ void serviceLaptopStatus(std::uint32_t now_ms) {
       if (laptop_status_offset == laptop_status_length) {
         laptop_status_offset = 0U;
         laptop_status_length = 0U;
-        next_laptop_heartbeat_ms = now_ms + 2000U;
+        next_laptop_heartbeat_ms = now_ms + 200U;
       }
     }
     return;
   }
   if (!laptop_status_dirty &&
       static_cast<std::int32_t>(now_ms - next_laptop_heartbeat_ms) < 0) {
+    // Send one bounded catalog record at a time, using the same nonblocking
+    // UART writer. Physical input and USB dispatch remain higher priority.
+    if (catalog_cursor <= proxy::kMaximumProfiles) {
+      int n = 0;
+      if (catalog_cursor == proxy::kMaximumProfiles) {
+        n = snprintf(laptop_status_message, sizeof(laptop_status_message), "RCAT,END\n");
+      } else {
+        const auto& p = proxy::profileAt(catalog_cursor);
+        // Hex encoding prevents names from creating extra CSV records.
+        char name[97]{};
+        const char* source = p.name ? p.name : "Profile";
+        const char* hex = "0123456789ABCDEF";
+        for (std::size_t i=0; i<48 && source[i]; ++i) {
+          const auto c = static_cast<unsigned char>(source[i]);
+          name[2*i]=hex[c>>4]; name[2*i+1]=hex[c&15];
+        }
+        n = snprintf(laptop_status_message, sizeof(laptop_status_message),
+            "RCAT,%u,%u,%u,%s\n", static_cast<unsigned>(catalog_cursor),
+            static_cast<unsigned>(p.occupied), static_cast<unsigned>(p.quick_order), name);
+      }
+      ++catalog_cursor;
+      if (n>0 && n<static_cast<int>(sizeof(laptop_status_message))) {
+        laptop_status_length=n; laptop_status_offset=0;
+      }
+    }
     return;
   }
   const auto& profile = profile_state.profile();
@@ -321,7 +367,7 @@ void serviceLaptopStatus(std::uint32_t now_ms) {
   const auto firing = vision_lmb_engine.snapshot();
   const int length = snprintf(
       laptop_status_message, sizeof(laptop_status_message),
-      "V105,%u,%u,%u,%u,%.2f,%.2f,%u,%.2f,%lu,%lu,%u,%u,%u,%u,%.1f,%u,%u,%u,%lu,%.4f,%lu,%lu,%lu,RELAY1,%u,%lu,0.1.3,%u,%lu,%lu\n",
+      "V105,%u,%u,%u,%u,%.2f,%.2f,%u,%.2f,%lu,%lu,%u,%u,%u,%u,%.1f,%u,%u,%u,%lu,%.4f,%lu,%lu,%lu,RELAY1,%u,%lu,0.1.4,%u,%lu,%lu,%u,%lu,%u\n",
       static_cast<unsigned>(latest_profile_command_sequence),
       static_cast<unsigned>(profile_state.index()),
       static_cast<unsigned>(profile_state.enabled()),
@@ -346,7 +392,10 @@ void serviceLaptopStatus(std::uint32_t now_ms) {
       static_cast<unsigned long>(input_report_count),
       static_cast<unsigned>(sizeof(proxy::OutputMouseAxis) * 8U),
       static_cast<unsigned long>(output_scheduler.stats().skipped_slots),
-      static_cast<unsigned long>(output_scheduler.stats().backpressure_events));
+      static_cast<unsigned long>(output_scheduler.stats().backpressure_events),
+      static_cast<unsigned>(output_fault_latched),
+      static_cast<unsigned long>(latest_session_start_sequence),
+      static_cast<unsigned>(latest_profile_command_result));
   if (length > 0 && length < static_cast<int>(sizeof(laptop_status_message))) {
     laptop_status_length = static_cast<std::size_t>(length);
     laptop_status_offset = 0U;
@@ -421,6 +470,7 @@ void loop() {
   if (output_scheduler.takeOutputFault()) {
     releasePhysical();
     output_fault_latched = true;
+    laptop_status_dirty = true;
   }
   serviceLaptopStatus(now_ms);
 
@@ -436,3 +486,4 @@ void loop() {
   }
   serviceDiagnostics(display_now_ms);
 }
+

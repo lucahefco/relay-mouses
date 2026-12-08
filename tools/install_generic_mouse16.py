@@ -37,8 +37,8 @@ HEADER_INSERT = """#elif defined(USB_GENERIC_MOUSE16)
   // PID 0x0482 is PJRC's existing Teensyduino HID product family on Teensy.
   #define VENDOR_ID             0x16C0
   #define PRODUCT_ID            0x0482
-  #define MANUFACTURER_NAME     {'R','e','l','a','y'}
-  #define MANUFACTURER_NAME_LEN 5
+  #define MANUFACTURER_NAME     {'R','e','l','a','y',' ','M','o','u','s','e','s'}
+  #define MANUFACTURER_NAME_LEN 12
   #define PRODUCT_NAME          {'R','e','l','a','y',' ','M','o','u','s','e'}
   #define PRODUCT_NAME_LEN      11
   #define EP0_SIZE              64
@@ -243,3 +243,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

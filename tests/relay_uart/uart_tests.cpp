@@ -58,4 +58,15 @@ void corruption() {
     check(!r.hasPacket(123),"corrupt packet delivered as vision");
   }
 }
-int main(){mixed();truncation();corruption();std::cout<<"PASS UART multiplexing, corruption, truncation, no accidental vision\n";}
+void newCommands() {
+  teensy_proxy::UartReceiver r;
+  for(unsigned action:{7U,8U}) {
+    auto b=profile(true,action);b[3]=action;crc(b);feed(r,b);
+    teensy_proxy::ProfileCommand p;
+    check(r.getProfileCommand(&p)&&p.command_type==action,"catalog/next command rejected");
+  }
+  auto b=profile(true,9);b[3]=9;crc(b);feed(r,b);
+  teensy_proxy::ProfileCommand p;check(!r.getProfileCommand(&p),"unknown command accepted");
+}
+int main(){mixed();truncation();corruption();newCommands();std::cout<<"PASS UART multiplexing, corruption, truncation, catalog/next, no accidental vision\n";}
+

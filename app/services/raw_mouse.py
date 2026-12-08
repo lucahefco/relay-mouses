@@ -18,6 +18,17 @@ RIDEV_REMOVE = 0x1
 RIDEV_DEVNOTIFY = 0x2000
 
 
+class Header(ctypes.Structure):
+    _fields_ = [('kind', wintypes.DWORD), ('size', wintypes.DWORD),
+                ('device', wintypes.HANDLE), ('wparam', wintypes.WPARAM)]
+
+
+class Mouse(ctypes.Structure):
+    _fields_ = [('flags', wintypes.USHORT), ('button_bits', wintypes.ULONG),
+                ('raw_buttons', wintypes.ULONG), ('x', wintypes.LONG),
+                ('y', wintypes.LONG), ('extra', wintypes.ULONG)]
+
+
 def decode_buttons(previous: int, flags: int, data: int):
     """Windows button order is left/right/middle/back/forward, like HID."""
     buttons = previous
@@ -45,6 +56,8 @@ class RawMouseReader(QAbstractNativeEventFilter):
         self._buttons = {}
         self._registered = False
         self._user32 = None
+        self._buffer = ctypes.create_string_buffer(256)
+        self._size = wintypes.UINT()
 
     def register(self, window_handle: int):
         if sys.platform != 'win32':
@@ -115,20 +128,16 @@ class RawMouseReader(QAbstractNativeEventFilter):
         return False, 0
 
     def _read(self, handle):
-        class Header(ctypes.Structure):
-            _fields_ = [('kind', wintypes.DWORD), ('size', wintypes.DWORD),
-                        ('device', wintypes.HANDLE), ('wparam', wintypes.WPARAM)]
-        class Mouse(ctypes.Structure):
-            _fields_ = [('flags', wintypes.USHORT), ('button_bits', wintypes.ULONG),
-                        ('raw_buttons', wintypes.ULONG), ('x', wintypes.LONG),
-                        ('y', wintypes.LONG), ('extra', wintypes.ULONG)]
-        size = wintypes.UINT()
+        size = self._size
+        size.value = 0
         failed = 0xFFFFFFFF
         if self._user32.GetRawInputData(handle, RID_INPUT, None, ctypes.byref(size), ctypes.sizeof(Header)) == failed:
             raise ctypes.WinError(ctypes.get_last_error())
         if size.value < ctypes.sizeof(Header) or size.value > 65536:
             return
-        buffer = ctypes.create_string_buffer(size.value)
+        if size.value > ctypes.sizeof(self._buffer):
+            self._buffer = ctypes.create_string_buffer(size.value)
+        buffer = self._buffer
         count = self._user32.GetRawInputData(handle, RID_INPUT, buffer, ctypes.byref(size), ctypes.sizeof(Header))
         if count == failed:
             raise ctypes.WinError(ctypes.get_last_error())
@@ -146,3 +155,4 @@ class RawMouseReader(QAbstractNativeEventFilter):
         buttons, wheel = decode_buttons(self._buttons.get(key, 0), flags, data)
         self._buttons[key] = buttons
         self.signals.report.emit((key, int(mouse.x), int(mouse.y), wheel, buttons))
+

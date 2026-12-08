@@ -179,7 +179,7 @@ void UartReceiver::processProfileCommand(std::uint32_t received_at_ms) {
   const bool legacy = frame_[2] == 1U && expected_frame_size_ == kProfileCommandSize &&
                       (frame_[3] == 1U || frame_[3] == 2U);
   const bool current = frame_[2] == 2U && expected_frame_size_ == kProfileCommandV2Size &&
-                       frame_[3] >= 1U && frame_[3] <= 6U;
+                       frame_[3] >= 1U && frame_[3] <= 8U;
   if ((!legacy && !current) ||
       received_crc != calculated_crc) {
     ++stats_.bad_frames;
@@ -350,3 +350,4 @@ bool UartReceiver::expired(std::uint32_t now_ms,
 }
 
 }  // namespace teensy_proxy
+
